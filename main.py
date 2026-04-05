@@ -7,30 +7,52 @@ from typing import Literal
 app = typer.Typer()
 
 PACKAGE_MANAGERS = {
-    "npm": {
-        "label": "npm",
-        "create": ["npm", "create"],
-        "add": ["npm", "install"],
+    "bun": {
+        "label": "bun",
+        "create": ["bun", "create"],
+        "add": ["bun", "add"],
     },
     "pnpm": {
         "label": "pnpm",
         "create": ["pnpm", "create"],
         "add": ["pnpm", "add"],
     },
-    "bun": {
-        "label": "bun",
-        "create": ["bun", "create"],
-        "add": ["bun", "add"],
+    "npm": {
+        "label": "npm",
+        "create": ["npm", "create"],
+        "add": ["npm", "install"],
     },
 }
 
 FRAMEWORKS = {
-    "next": "Next.js",
-    "astro": "Astro",
-    "tanstack": "TanStack Start",
-    "sveltekit": "SvelteKit",
-    "svelte-vite": "Svelte + Vite",
-    "react-vite": "React + Vite",
+    "next": {
+        "label": "Next.js",
+        "create": ["next-app@latest"],
+    },
+    "astro": {
+        "label": "Astro",
+        "create": ["astro@latest"],
+    },
+    "tanstack": {
+        "label": "TanStack Start",
+        "create_commands": {
+            "npm": ["npx", "@tanstack/cli@latest", "create", "--interactive"],
+            "pnpm": ["pnpm", "dlx", "@tanstack/cli@latest", "create", "--interactive"],
+            "bun": ["bunx", "@tanstack/cli@latest", "create", "--interactive"],
+        },
+    },
+    "svelte": {
+        "label": "Svelte / SvelteKit",
+        "create_commands": {
+            "npm": ["npx", "sv", "create"],
+            "pnpm": ["pnpm", "dlx", "sv", "create"],
+            "bun": ["bunx", "sv", "create"],
+        },
+    },
+    "react-vite": {
+        "label": "React + Vite",
+        "create": ["vite@latest", "--template", "react-ts", "--no-interactive"],
+    },
 }
 
 DEPENDENCIES = {
@@ -106,17 +128,19 @@ def choose_name():
             typer.echo("STUPID! You did not enter a project name.")
             continue
 
-        # if os.path.exists(project_name):
-        #     typer.echo(f"UNLUCKY! Directory {project_name} already exists. Be more creative.")
-        #     continue
+        if Path(project_name).exists():
+            typer.echo(
+                f"UNLUCKY! Directory {project_name} already exists. Be more creative."
+            )
+            continue
 
         return project_name
 
 
 def choose_framework():
     choices = []
-    for key, label in FRAMEWORKS.items():
-        choices.append(questionary.Choice(title=label, value=key))
+    for key, config in FRAMEWORKS.items():
+        choices.append(questionary.Choice(title=config["label"], value=key))
     framework = questionary.select("Choose a framework:", choices).ask()
 
     if framework is None:
@@ -125,9 +149,13 @@ def choose_framework():
     return framework
 
 
-def choose_dependencies():
+def choose_dependencies(exclude: set[str] | None = None) -> list[str]:
+    exclude = exclude or set()
+
     choices = []
     for key, config in DEPENDENCIES.items():
+        if key in exclude:
+            continue
         choices.append(questionary.Choice(title=config["label"], value=key))
     dependencies = questionary.checkbox("Choose dependencies:", choices).ask()
 
@@ -142,21 +170,44 @@ FrameworkKey = Literal[
 ]
 
 
-def build_project(project_name: str, framework: FrameworkKey):
+def get_excluded_dependencies(framework: FrameworkKey) -> set[str]:
+    if framework == "next":
+        return {"react-compiler", "tailwindcss"}
+
+    return set()
+
+
+def create_project_files(project_name: str, framework: FrameworkKey):
     project_path = Path(project_name)
     project_path.mkdir(parents=True, exist_ok=True)
-
     create_readme(project_path, project_name, framework)
 
+    typer.echo("Created project files.")
 
-def create_next_project(package_manager: str, project_name: str):
-    return PACKAGE_MANAGERS[package_manager]["create"] + ["next-app", project_name]
+
+def get_framework_create_command(
+    package_manager: str, framework: FrameworkKey, project_name: str
+):
+    config = FRAMEWORKS[framework]
+
+    commands = config.get("create_commands")
+    if commands is not None:
+        create_command = commands.get(package_manager)
+        if create_command is None:
+            return None
+        return create_command + [project_name]
+
+    create_script = config.get("create")
+    if create_script is None:
+        return None
+
+    return PACKAGE_MANAGERS[package_manager]["create"] + create_script + [project_name]
 
 
 def create_readme(project_path: Path, project_name: str, framework: str):
     file_path = project_path / "README.md"
     file_path.write_text(
-        f"# {project_name}\n\nThis is a {FRAMEWORKS[framework]} project."
+        f"# {project_name}\n\nThis is a {FRAMEWORKS[framework]['label']} project."
     )
 
 
@@ -164,6 +215,7 @@ def install_dependencies(
     project_path: Path, package_manager: str, dependencies: list[str]
 ):
     if not dependencies:
+        typer.echo("No dependencies selected.\n")
         return
 
     packages = []
@@ -173,43 +225,53 @@ def install_dependencies(
         dev_packages.extend(DEPENDENCIES[dependency].get("dev_packages", []))
 
     if packages:
-        cmd = PACKAGE_MANAGERS[package_manager]["add"] + packages
-        run_command(cmd, cwd=project_path)
+        command = PACKAGE_MANAGERS[package_manager]["add"] + packages
+        run_command(command, cwd=project_path)
 
     if dev_packages:
         dev_flag = "-d" if package_manager == "bun" else "-D"
-        dev_cmd = PACKAGE_MANAGERS[package_manager]["add"] + [dev_flag] + dev_packages
-        run_command(dev_cmd, cwd=project_path)
+        dev_command = PACKAGE_MANAGERS[package_manager]["add"] + [dev_flag] + dev_packages
+        run_command(dev_command, cwd=project_path)
+
+    typer.echo("\nInstalled dependencies.\n")
 
 
 @app.command()
 def create():
     package_manager = choose_package_manager()
     project_name = choose_name()
-    framework = choose_framework()
-    dependencies = choose_dependencies()
-    typer.echo(f"Selected: {dependencies}")
-
-    # Build the project scaffold
     project_path = Path(project_name)
 
-    typer.echo("Initialising project...")
-    if framework == "next":
-        typer.echo("Creating Next.js project...")
-        cmd = create_next_project(package_manager, project_name)
-        run_command(cmd)
+    # Framework
+    framework = choose_framework()
+    framework_create_command = get_framework_create_command(
+        package_manager, framework, project_name
+    )
+    if framework_create_command:
+        typer.echo(
+            f"\nInitialising {FRAMEWORKS[framework]['label']} create script...\n"
+        )
+        command = framework_create_command
+        run_command(command)
 
-        typer.echo("Created Next.js project.")
-        raise typer.Exit()
+        typer.echo(f"\nInitialised {FRAMEWORKS[framework]['label']} project.\n")
+
+    # Dependencies
+    exclude_dependencies = get_excluded_dependencies(framework)
+    dependencies = choose_dependencies(exclude_dependencies)
+    typer.echo(f"\nSelected: {dependencies}\n")
 
     typer.echo("Creating project files...")
-    build_project(project_name, framework)
-    typer.echo("Installing dependencies...")
+    create_project_files(project_name, framework)
+
+    typer.echo("\nInstalling dependencies...\n")
     install_dependencies(project_path, package_manager, dependencies)
+
+    typer.echo("\nCreating git repository...\n")
     run_command(["git", "init"], cwd=project_path)
 
     typer.echo(
-        f"\nCreated project: {project_name} ({FRAMEWORKS[framework]})\nHave fun!"
+        f"\nCreated project: {project_name} ({FRAMEWORKS[framework]['label']})\nHave fun!\n"
     )
 
 
