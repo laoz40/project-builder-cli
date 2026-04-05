@@ -1,7 +1,7 @@
 import typer
 import questionary
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 app = typer.Typer()
 
@@ -82,18 +82,17 @@ def create():
         break
 
     # Choose a framework
-    selected = questionary.select(
-        "Choose a framework:",
-        choices=list(FRAMEWORKS.values()),
-    ).ask()
+    choices = []
+    for key, label in FRAMEWORKS.items():
+        if key != "svelte-vite":
+            choices.append(questionary.Choice(title=label, value=key))
+
+    selected = questionary.select("Choose a framework:", choices).ask()
 
     if selected is None:
         raise typer.Exit()
 
-    framework = cast(
-        FrameworkKey,
-        next((key for key, value in FRAMEWORKS.items() if value == selected)),
-    )
+    framework = selected
 
     # Build the project scaffold
     typer.echo("Building your cool project...")
