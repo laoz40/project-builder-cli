@@ -9,22 +9,17 @@ app = typer.Typer()
 PACKAGE_MANAGERS = {
     "npm": {
         "label": "npm",
-        "init": ["npm", "init", "-y"],
+        "create": ["npm", "create"],
         "add": ["npm", "install"],
     },
     "pnpm": {
         "label": "pnpm",
-        "init": ["pnpm", "init"],
+        "create": ["pnpm", "create"],
         "add": ["pnpm", "add"],
-    },
-    "yarn": {
-        "label": "yarn",
-        "init": ["yarn", "init", "-y"],
-        "add": ["yarn", "add"],
     },
     "bun": {
         "label": "bun",
-        "init": ["bun", "init", "-y"],
+        "create": ["bun", "create"],
         "add": ["bun", "add"],
     },
 }
@@ -41,31 +36,35 @@ FRAMEWORKS = {
 DEPENDENCIES = {
     "prettier-eslint": {
         "label": "Prettier + ESLint",
-        "packages": ["prettier", "eslint"],
+        "dev_packages": ["prettier", "eslint"],
     },
     "oxfmt-oxlint": {
         "label": "oxfmt + oxlint",
-        "packages": ["oxfmt", "oxlint"],
+        "dev_packages": ["oxfmt", "oxlint"],
     },
     "tailwindcss": {
         "label": "TailwindCSS",
-        "packages": ["tailwindcss"],
+        "dev_packages": ["tailwindcss"],
     },
     "shadcn/ui": {
         "label": "shadcn/ui",
-        "packages": ["shadcn/ui"],
+        "dev_packages": ["shadcn"],
+    },
+    "react-compiler": {
+        "label": "React Compiler",
+        "dev_packages": ["babel-plugin-react-compiler"],
     },
     "tanstack/query": {
         "label": "Tanstack Query",
-        "packages": ["tanstack/query"],
+        "packages": ["@tanstack/react-query"],
     },
     "tanstack/form": {
         "label": "Tanstack Form",
-        "packages": ["tanstack/form"],
+        "packages": ["@tanstack/react-form"],
     },
     "tanstack/router": {
         "label": "Tanstack Router",
-        "packages": ["tanstack/router"],
+        "packages": ["@tanstack/react-router"],
     },
     "zod": {
         "label": "zod",
@@ -73,11 +72,13 @@ DEPENDENCIES = {
     },
     "prisma": {
         "label": "Prisma",
-        "packages": ["prisma"],
+        "packages": ["@prisma/client"],
+        "dev_packages": ["prisma"],
     },
     "drizzle": {
         "label": "Drizzle",
-        "packages": ["drizzle"],
+        "packages": ["drizzle-orm"],
+        "dev_packages": ["drizzle-kit"],
     },
 }
 
@@ -141,40 +142,22 @@ FrameworkKey = Literal[
 ]
 
 
-def create_project(project_name: str, framework: FrameworkKey):
+def build_project(project_name: str, framework: FrameworkKey):
     project_path = Path(project_name)
-    builder = FRAMEWORK_BUILDERS.get(framework)
-
-    if builder:
-        builder(project_path)
+    project_path.mkdir(parents=True, exist_ok=True)
 
     create_readme(project_path, project_name, framework)
 
 
-def create_next_config(project_path: Path):
-    file_path = project_path / "next.config.js"
-    file_path.write_text("// Next config goes here")
-
-
-def create_astro_config(project_path: Path):
-    file_path = project_path / "astro.config.mjs"
-    file_path.write_text("// Astro config goes here")
+def create_next_project(package_manager: str, project_name: str):
+    return PACKAGE_MANAGERS[package_manager]["create"] + ["next-app", project_name]
 
 
 def create_readme(project_path: Path, project_name: str, framework: str):
     file_path = project_path / "README.md"
-    file_path.write_text(f"# {project_name}\n\nThis is a {FRAMEWORKS[framework]} project.")
-
-
-FRAMEWORK_BUILDERS = {
-    "next": create_next_config,
-    "astro": create_astro_config,
-}
-
-
-def init_project(project_path: Path, package_manager: str):
-    cmd = PACKAGE_MANAGERS[package_manager]["init"]
-    run_command(cmd, cwd=project_path)
+    file_path.write_text(
+        f"# {project_name}\n\nThis is a {FRAMEWORKS[framework]} project."
+    )
 
 
 def install_dependencies(
@@ -184,11 +167,19 @@ def install_dependencies(
         return
 
     packages = []
+    dev_packages = []
     for dependency in dependencies:
-        packages.extend(DEPENDENCIES[dependency]["packages"])
+        packages.extend(DEPENDENCIES[dependency].get("packages", []))
+        dev_packages.extend(DEPENDENCIES[dependency].get("dev_packages", []))
 
-    cmd = PACKAGE_MANAGERS[package_manager]["add"] + packages
-    run_command(cmd, cwd=project_path)
+    if packages:
+        cmd = PACKAGE_MANAGERS[package_manager]["add"] + packages
+        run_command(cmd, cwd=project_path)
+
+    if dev_packages:
+        dev_flag = "-d" if package_manager == "bun" else "-D"
+        dev_cmd = PACKAGE_MANAGERS[package_manager]["add"] + [dev_flag] + dev_packages
+        run_command(dev_cmd, cwd=project_path)
 
 
 @app.command()
@@ -201,10 +192,19 @@ def create():
 
     # Build the project scaffold
     project_path = Path(project_name)
-    project_path.mkdir(exist_ok=True)
 
-    init_project(project_path, package_manager)
-    create_project(project_name, framework)
+    typer.echo("Initialising project...")
+    if framework == "next":
+        typer.echo("Creating Next.js project...")
+        cmd = create_next_project(package_manager, project_name)
+        run_command(cmd)
+
+        typer.echo("Created Next.js project.")
+        raise typer.Exit()
+
+    typer.echo("Creating project files...")
+    build_project(project_name, framework)
+    typer.echo("Installing dependencies...")
     install_dependencies(project_path, package_manager, dependencies)
     run_command(["git", "init"], cwd=project_path)
 
@@ -214,10 +214,10 @@ def create():
 
 
 def run_command(command: list[str], cwd: Path | None = None):
-    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+    result = subprocess.run(command, cwd=cwd, text=True)
 
     if result.returncode != 0:
-        typer.echo(result.stderr)
+        typer.echo(f"Command failed: {' '.join(command)}")
         raise typer.Exit()
 
 
