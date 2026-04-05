@@ -1,8 +1,34 @@
-import os
 import typer
 import questionary
+from pathlib import Path
 
 app = typer.Typer()
+
+
+FRAMEWORKS = {
+    "Next.js": "next",
+    "Tanstack Start": "tanstack",
+    "Astro": "astro",
+    "SvelteKit": "sveltekit",
+    "Svelte + Vite": "svelte-vite",
+    "React + Vite": "react-vite",
+}
+
+
+def build_project(project_name: str, framework: str):
+    project_path = Path(project_name)
+    if framework == "next":
+        file_path = project_path / "package.json"
+        with open(file_path, "w") as f:
+            f.write('{  "name": "' + project_name + '",\n "private": true\n}\n')
+    elif framework == "astro":
+        file_path = project_path / "astro.config.mjs"
+        with open(file_path, "w") as f:
+            f.write("// Astro config goes here")
+
+    readme_path = project_path / "README.md"
+    with open(readme_path, "w") as f:
+        f.write(f"# {project_name}\n\nBuilt with {framework}")
 
 
 @app.command()
@@ -25,14 +51,7 @@ def create():
 
     framework = questionary.select(
         "Choose a framework:",
-        choices=[
-            "Next.js",
-            "Tanstack Start",
-            "Astro",
-            "SvelteKit",
-            "Svelte + Vite",
-            "React + Vite",
-        ],
+        choices=list(FRAMEWORKS.keys()),
     ).ask()
 
     if framework is None:
@@ -40,20 +59,8 @@ def create():
 
     typer.echo("Building your cool project...")
 
-    os.makedirs(project_name, exist_ok=True)
-
-    if framework == "Next.js":
-        file_path = os.path.join(project_name, "package.json")
-        with open(file_path, "w") as f:
-            f.write('{  "name": "' + project_name + '",\n "private": true\n}\n')
-    elif framework == "Astro":
-        file_path = os.path.join(project_name, "astro.config.mjs")
-        with open(file_path, "w") as f:
-            f.write("// Astro config goes here")
-
-    readme_path = os.path.join(project_name, "README.md")
-    with open(readme_path, "w") as f:
-        f.write(f"# {project_name}\n\nBuilt with {framework}")
+    Path(project_name).mkdir(exist_ok=True)
+    build_project(project_name, FRAMEWORKS[framework])
 
     typer.echo(f"Created project: {project_name} ({framework})\n\nHave fun!")
 
