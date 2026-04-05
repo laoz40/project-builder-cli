@@ -7,16 +7,32 @@ from typing import Literal
 app = typer.Typer()
 
 PACKAGE_MANAGERS = {
-    "npm": "npm",
-    "pnpm": "pnpm",
-    "yarn": "yarn",
-    "bun": "bun",
+    "npm": {
+        "label": "npm",
+        "init": ["npm", "init", "-y"],
+        "add": ["npm", "install"],
+    },
+    "pnpm": {
+        "label": "pnpm",
+        "init": ["pnpm", "init"],
+        "add": ["pnpm", "add"],
+    },
+    "yarn": {
+        "label": "yarn",
+        "init": ["yarn", "init", "-y"],
+        "add": ["yarn", "add"],
+    },
+    "bun": {
+        "label": "bun",
+        "init": ["bun", "init", "-y"],
+        "add": ["bun", "add"],
+    },
 }
 
 FRAMEWORKS = {
     "next": "Next.js",
     "astro": "Astro",
-    "tanstack": "TanStack",
+    "tanstack": "TanStack Start",
     "sveltekit": "SvelteKit",
     "svelte-vite": "Svelte + Vite",
     "react-vite": "React + Vite",
@@ -68,8 +84,8 @@ DEPENDENCIES = {
 
 def choose_package_manager() -> str:
     choices = []
-    for key, label in PACKAGE_MANAGERS.items():
-        choices.append(questionary.Choice(title=label, value=key))
+    for key, config in PACKAGE_MANAGERS.items():
+        choices.append(questionary.Choice(title=config["label"], value=key))
     package_manager = questionary.select("Choose a package manager:", choices).ask()
 
     if package_manager is None:
@@ -157,14 +173,8 @@ FRAMEWORK_BUILDERS = {
 
 
 def init_project(project_path: Path, package_manager: str):
-    if package_manager == "npm":
-        run_command(["npm", "init", "-y"], cwd=project_path)
-    elif package_manager == "pnpm":
-        run_command(["pnpm", "init", "-y"], cwd=project_path)
-    elif package_manager == "yarn":
-        run_command(["yarn", "init", "-y"], cwd=project_path)
-    elif package_manager == "bun":
-        run_command(["bun", "init", "-y"], cwd=project_path)
+    cmd = PACKAGE_MANAGERS[package_manager]["init"]
+    run_command(cmd, cwd=project_path)
 
 
 def install_dependencies(
@@ -177,14 +187,8 @@ def install_dependencies(
     for dependency in dependencies:
         packages.extend(DEPENDENCIES[dependency]["packages"])
 
-    if package_manager == "npm":
-        run_command(["npm", "install", *packages], cwd=project_path)
-    elif package_manager == "pnpm":
-        run_command(["pnpm", "add", *packages], cwd=project_path)
-    elif package_manager == "yarn":
-        run_command(["yarn", "add", *packages], cwd=project_path)
-    elif package_manager == "bun":
-        run_command(["bun", "add", *packages], cwd=project_path)
+    cmd = PACKAGE_MANAGERS[package_manager]["add"] + packages
+    run_command(cmd, cwd=project_path)
 
 
 @app.command()
@@ -209,10 +213,10 @@ def create():
 
 
 def run_command(command: list[str], cwd: Path | None = None):
-    result = subprocess.run(command, cwd=cwd)
+    result = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
 
     if result.returncode != 0:
-        typer.echo("Command failed.")
+        typer.echo(result.stderr)
         raise typer.Exit()
 
 
