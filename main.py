@@ -163,7 +163,7 @@ def create_astro_config(project_path: Path):
 
 def create_readme(project_path: Path, project_name: str, framework: str):
     file_path = project_path / "README.md"
-    file_path.write_text(f"# {project_name}\n\nThis is a {framework} project.")
+    file_path.write_text(f"# {project_name}\n\nThis is a {FRAMEWORKS[framework]} project.")
 
 
 FRAMEWORK_BUILDERS = {
@@ -206,6 +206,7 @@ def create():
     init_project(project_path, package_manager)
     create_project(project_name, framework)
     install_dependencies(project_path, package_manager, dependencies)
+    run_command(["git", "init"], cwd=project_path)
 
     typer.echo(
         f"\nCreated project: {project_name} ({FRAMEWORKS[framework]})\nHave fun!"
