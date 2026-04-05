@@ -132,7 +132,6 @@ def create_project(project_name: str, framework: FrameworkKey):
     if builder:
         builder(project_path)
 
-    create_package_json(project_path, project_name)
     create_readme(project_path, project_name, framework)
 
 
@@ -151,19 +150,21 @@ def create_readme(project_path: Path, project_name: str, framework: str):
     file_path.write_text(f"# {project_name}\n\nThis is a {framework} project.")
 
 
-def create_package_json(project_path: Path, project_name: str):
-    file_path = project_path / "package.json"
-    file_path.write_text(f"""{{
-            "name": "{project_name}",
-            "version": "0.1.0",
-            "private": true
-        }}""")
-
-
 FRAMEWORK_BUILDERS = {
     "next": create_next_config,
     "astro": create_astro_config,
 }
+
+
+def init_project(project_path: Path, package_manager: str):
+    if package_manager == "npm":
+        run_command(["npm", "init", "-y"], cwd=project_path)
+    elif package_manager == "pnpm":
+        run_command(["pnpm", "init", "-y"], cwd=project_path)
+    elif package_manager == "yarn":
+        run_command(["yarn", "init", "-y"], cwd=project_path)
+    elif package_manager == "bun":
+        run_command(["bun", "init", "-y"], cwd=project_path)
 
 
 def install_dependencies(
@@ -179,11 +180,11 @@ def install_dependencies(
     if package_manager == "npm":
         run_command(["npm", "install", *packages], cwd=project_path)
     elif package_manager == "pnpm":
-        run_command(["pnpm", "install", *packages], cwd=project_path)
+        run_command(["pnpm", "add", *packages], cwd=project_path)
     elif package_manager == "yarn":
         run_command(["yarn", "add", *packages], cwd=project_path)
     elif package_manager == "bun":
-        run_command(["bun", "install", *packages], cwd=project_path)
+        run_command(["bun", "add", *packages], cwd=project_path)
 
 
 @app.command()
@@ -195,9 +196,12 @@ def create():
     typer.echo(f"Selected: {dependencies}")
 
     # Build the project scaffold
-    Path(project_name).mkdir(exist_ok=True)
+    project_path = Path(project_name)
+    project_path.mkdir(exist_ok=True)
+
+    init_project(project_path, package_manager)
     create_project(project_name, framework)
-    install_dependencies(Path(project_name), package_manager, dependencies)
+    install_dependencies(project_path, package_manager, dependencies)
 
     typer.echo(
         f"\nCreated project: {project_name} ({FRAMEWORKS[framework]})\nHave fun!"
