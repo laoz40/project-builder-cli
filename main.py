@@ -1,38 +1,70 @@
 import typer
 import questionary
 from pathlib import Path
+from typing import Literal, cast
 
 app = typer.Typer()
 
 
 FRAMEWORKS = {
-    "Next.js": "next",
-    "Tanstack Start": "tanstack",
-    "Astro": "astro",
-    "SvelteKit": "sveltekit",
-    "Svelte + Vite": "svelte-vite",
-    "React + Vite": "react-vite",
+    "next": "Next.js",
+    "astro": "Astro",
+    "tanstack": "TanStack",
+    "sveltekit": "SvelteKit",
+    "svelte-vite": "Svelte + Vite",
+    "react-vite": "React + Vite",
 }
 
+FrameworkKey = Literal[
+    "next", "astro", "tanstack", "sveltekit", "svelte-vite", "react-vite"
+]
 
-def build_project(project_name: str, framework: str):
+
+def build_project(project_name: str, framework: FrameworkKey):
     project_path = Path(project_name)
-    if framework == "next":
-        file_path = project_path / "package.json"
-        with open(file_path, "w") as f:
-            f.write('{  "name": "' + project_name + '",\n "private": true\n}\n')
-    elif framework == "astro":
-        file_path = project_path / "astro.config.mjs"
-        with open(file_path, "w") as f:
-            f.write("// Astro config goes here")
 
-    readme_path = project_path / "README.md"
-    with open(readme_path, "w") as f:
-        f.write(f"# {project_name}\n\nBuilt with {framework}")
+    builder = FRAMEWORK_BUILDERS.get(framework)
+
+    if builder:
+        builder(project_path)
+
+    create_package_json(project_path, project_name)
+    create_readme(project_path, project_name, framework)
+
+
+def create_next_config(project_path: Path):
+    file_path = project_path / "next.config.js"
+    file_path.write_text("// Next config goes here")
+
+
+def create_astro_config(project_path: Path):
+    file_path = project_path / "astro.config.mjs"
+    file_path.write_text("// Astro config goes here")
+
+
+def create_readme(project_path: Path, project_name: str, framework: str):
+    file_path = project_path / "README.md"
+    file_path.write_text(f"# {project_name}\n\nThis is a {framework} project.")
+
+
+def create_package_json(project_path: Path, project_name: str):
+    file_path = project_path / "package.json"
+    file_path.write_text(f"""{{
+            "name": "{project_name}",
+            "version": "0.1.0",
+            "private": true
+        }}""")
+
+
+FRAMEWORK_BUILDERS = {
+    "next": create_next_config,
+    "astro": create_astro_config,
+}
 
 
 @app.command()
 def create():
+    # Choose project name
     while True:
         project_name = questionary.text("Project name:").ask()
 
@@ -49,18 +81,25 @@ def create():
 
         break
 
-    framework = questionary.select(
+    # Choose a framework
+    selected = questionary.select(
         "Choose a framework:",
-        choices=list(FRAMEWORKS.keys()),
+        choices=list(FRAMEWORKS.values()),
     ).ask()
 
-    if framework is None:
+    if selected is None:
         raise typer.Exit()
 
+    framework = cast(
+        FrameworkKey,
+        next((key for key, value in FRAMEWORKS.items() if value == selected)),
+    )
+
+    # Build the project scaffold
     typer.echo("Building your cool project...")
 
     Path(project_name).mkdir(exist_ok=True)
-    build_project(project_name, FRAMEWORKS[framework])
+    build_project(project_name, framework)
 
     typer.echo(f"Created project: {project_name} ({framework})\n\nHave fun!")
 
