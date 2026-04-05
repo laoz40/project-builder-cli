@@ -1,5 +1,6 @@
 import typer
 import questionary
+import subprocess
 from pathlib import Path
 from typing import Literal
 
@@ -14,6 +15,30 @@ FRAMEWORKS = {
     "svelte-vite": "Svelte + Vite",
     "react-vite": "React + Vite",
 }
+
+
+def select_dependencies():
+    dependencies = questionary.checkbox(
+        "Choose dependencies:",
+        choices=[
+            "Prettier + ESLint",
+            "oxfmt + oxlint",
+            "TailwindCSS",
+            "shadcn/ui",
+            "Tanstack Query",
+            "Tanstack Form",
+            "Tanstack Router",
+            "zod",
+            "Prisma",
+            "Drizzle",
+        ],
+    ).ask()
+
+    if dependencies is None:
+        raise typer.Exit()
+
+    return dependencies
+
 
 FrameworkKey = Literal[
     "next", "astro", "tanstack", "sveltekit", "svelte-vite", "react-vite"
@@ -84,23 +109,32 @@ def create():
     # Choose a framework
     choices = []
     for key, label in FRAMEWORKS.items():
-        if key != "svelte-vite":
-            choices.append(questionary.Choice(title=label, value=key))
+        choices.append(questionary.Choice(title=label, value=key))
 
-    selected = questionary.select("Choose a framework:", choices).ask()
+    select_framework = questionary.select("Choose a framework:", choices).ask()
 
-    if selected is None:
+    if select_framework is None:
         raise typer.Exit()
 
-    framework = selected
+    framework = select_framework
+
+    # Choose dependencies
+    dependencies = select_dependencies()
+    typer.echo(f"Selected: {dependencies}")
 
     # Build the project scaffold
-    typer.echo("Building your cool project...")
-
     Path(project_name).mkdir(exist_ok=True)
     build_project(project_name, framework)
 
-    typer.echo(f"Created project: {project_name} ({framework})\n\nHave fun!")
+    typer.echo(f"\nCreated project: {project_name} ({FRAMEWORKS[framework]})\nHave fun!")
+
+
+def run_command(command: list[str], cwd: Path | None = None):
+    result = subprocess.run(command, cwd=cwd)
+
+    if result.returncode != 0:
+        typer.echo("Command failed.")
+        raise typer.Exit()
 
 
 @app.command()
