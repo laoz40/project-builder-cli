@@ -6,6 +6,12 @@ from typing import Literal
 
 app = typer.Typer()
 
+PACKAGE_MANAGERS = {
+    "npm": "npm",
+    "pnpm": "pnpm",
+    "yarn": "yarn",
+    "bun": "bun",
+}
 
 FRAMEWORKS = {
     "next": "Next.js",
@@ -16,23 +22,97 @@ FRAMEWORKS = {
     "react-vite": "React + Vite",
 }
 
+DEPENDENCIES = {
+    "prettier-eslint": {
+        "label": "Prettier + ESLint",
+        "packages": ["prettier", "eslint"],
+    },
+    "oxfmt-oxlint": {
+        "label": "oxfmt + oxlint",
+        "packages": ["oxfmt", "oxlint"],
+    },
+    "tailwindcss": {
+        "label": "TailwindCSS",
+        "packages": ["tailwindcss"],
+    },
+    "shadcn/ui": {
+        "label": "shadcn/ui",
+        "packages": ["shadcn/ui"],
+    },
+    "tanstack/query": {
+        "label": "Tanstack Query",
+        "packages": ["tanstack/query"],
+    },
+    "tanstack/form": {
+        "label": "Tanstack Form",
+        "packages": ["tanstack/form"],
+    },
+    "tanstack/router": {
+        "label": "Tanstack Router",
+        "packages": ["tanstack/router"],
+    },
+    "zod": {
+        "label": "zod",
+        "packages": ["zod"],
+    },
+    "prisma": {
+        "label": "Prisma",
+        "packages": ["prisma"],
+    },
+    "drizzle": {
+        "label": "Drizzle",
+        "packages": ["drizzle"],
+    },
+}
 
-def select_dependencies():
-    dependencies = questionary.checkbox(
-        "Choose dependencies:",
-        choices=[
-            "Prettier + ESLint",
-            "oxfmt + oxlint",
-            "TailwindCSS",
-            "shadcn/ui",
-            "Tanstack Query",
-            "Tanstack Form",
-            "Tanstack Router",
-            "zod",
-            "Prisma",
-            "Drizzle",
-        ],
-    ).ask()
+
+def choose_package_manager() -> str:
+    choices = []
+    for key, label in PACKAGE_MANAGERS.items():
+        choices.append(questionary.Choice(title=label, value=key))
+    package_manager = questionary.select("Choose a package manager:", choices).ask()
+
+    if package_manager is None:
+        raise typer.Exit()
+
+    return package_manager
+
+
+def choose_name():
+    while True:
+        project_name = questionary.text("Project name:").ask()
+
+        if project_name is None:
+            raise typer.Exit()
+
+        if not project_name:
+            typer.echo("STUPID! You did not enter a project name.")
+            continue
+
+        # if os.path.exists(project_name):
+        #     typer.echo(f"UNLUCKY! Directory {project_name} already exists. Be more creative.")
+        #     continue
+
+        return project_name
+
+
+def choose_framework():
+    choices = []
+    for key, label in FRAMEWORKS.items():
+        choices.append(questionary.Choice(title=label, value=key))
+    framework = questionary.select("Choose a framework:", choices).ask()
+
+    if framework is None:
+        raise typer.Exit()
+
+    return framework
+
+
+def choose_dependencies():
+    choices = []
+    for key, config in DEPENDENCIES.items():
+        choices.append(questionary.Choice(title=config["label"], value=key))
+    dependencies = questionary.checkbox("Choose dependencies:", choices).ask()
 
     if dependencies is None:
         raise typer.Exit()
@@ -45,9 +125,8 @@ FrameworkKey = Literal[
 ]
 
 
-def build_project(project_name: str, framework: FrameworkKey):
+def create_project(project_name: str, framework: FrameworkKey):
     project_path = Path(project_name)
-
     builder = FRAMEWORK_BUILDERS.get(framework)
 
     if builder:
@@ -87,46 +166,42 @@ FRAMEWORK_BUILDERS = {
 }
 
 
+def install_dependencies(
+    project_path: Path, package_manager: str, dependencies: list[str]
+):
+    if not dependencies:
+        return
+
+    packages = []
+    for dependency in dependencies:
+        packages.extend(DEPENDENCIES[dependency]["packages"])
+
+    if package_manager == "npm":
+        run_command(["npm", "install", *packages], cwd=project_path)
+    elif package_manager == "pnpm":
+        run_command(["pnpm", "install", *packages], cwd=project_path)
+    elif package_manager == "yarn":
+        run_command(["yarn", "add", *packages], cwd=project_path)
+    elif package_manager == "bun":
+        run_command(["bun", "install", *packages], cwd=project_path)
+
+
 @app.command()
 def create():
-    # Choose project name
-    while True:
-        project_name = questionary.text("Project name:").ask()
-
-        if project_name is None:
-            raise typer.Exit()
-
-        if not project_name:
-            typer.echo("STUPID! You did not enter a project name.")
-            continue
-
-        # if os.path.exists(project_name):
-        #     typer.echo(f"UNLUCKY! Directory {project_name} already exists. Be more creative.")
-        #     continue
-
-        break
-
-    # Choose a framework
-    choices = []
-    for key, label in FRAMEWORKS.items():
-        choices.append(questionary.Choice(title=label, value=key))
-
-    select_framework = questionary.select("Choose a framework:", choices).ask()
-
-    if select_framework is None:
-        raise typer.Exit()
-
-    framework = select_framework
-
-    # Choose dependencies
-    dependencies = select_dependencies()
+    package_manager = choose_package_manager()
+    project_name = choose_name()
+    framework = choose_framework()
+    dependencies = choose_dependencies()
     typer.echo(f"Selected: {dependencies}")
 
     # Build the project scaffold
     Path(project_name).mkdir(exist_ok=True)
-    build_project(project_name, framework)
+    create_project(project_name, framework)
+    install_dependencies(Path(project_name), package_manager, dependencies)
 
-    typer.echo(f"\nCreated project: {project_name} ({FRAMEWORKS[framework]})\nHave fun!")
+    typer.echo(
+        f"\nCreated project: {project_name} ({FRAMEWORKS[framework]})\nHave fun!"
+    )
 
 
 def run_command(command: list[str], cwd: Path | None = None):
