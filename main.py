@@ -2,11 +2,21 @@ import typer
 import questionary
 import subprocess
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast, NotRequired, TypedDict, TypeAlias
 
 app = typer.Typer()
 
-PACKAGE_MANAGERS = {
+Pm: TypeAlias = Literal["bun", "pnpm", "npm"]
+Command: TypeAlias = list[str]
+
+
+class PackageManagerTypes(TypedDict):
+    label: str
+    create: list[str]
+    add: Command
+
+
+PACKAGE_MANAGERS: dict[Pm, PackageManagerTypes] = {
     "bun": {
         "label": "bun",
         "create": ["bun", "create"],
@@ -24,7 +34,23 @@ PACKAGE_MANAGERS = {
     },
 }
 
-FRAMEWORKS = {
+Fw: TypeAlias = Literal["next", "astro", "tanstack", "svelte"]
+
+
+class FrameworkWithCreate(TypedDict):
+    label: str
+    create: Command
+
+
+class FrameworkWithCreateCommands(TypedDict):
+    label: str
+    create_commands: dict[Pm, Command]
+
+
+FrameworkTypes: TypeAlias = FrameworkWithCreate | FrameworkWithCreateCommands
+
+
+FRAMEWORKS: dict[Fw, FrameworkTypes] = {
     "next": {
         "label": "Next.js",
         "create": ["next-app@latest"],
@@ -51,7 +77,52 @@ FRAMEWORKS = {
     },
 }
 
-DEPENDENCIES = {
+Pkg: TypeAlias = Literal[
+    "astro-react",
+    "astro-svelte",
+    "prettier-eslint",
+    "eslint-config-prettier",
+    "oxfmt-oxlint",
+    "tailwindcss",
+    "prettier-tailwind-sorter",
+    "shadcn",
+    "shadcn-svelte",
+    "react-compiler",
+    "tanstack-query",
+    "tanstack-query-svelte",
+    "tanstack-form",
+    "tanstack-router",
+    "zod",
+    "prisma",
+    "drizzle",
+    "convex",
+    "convex-tanstack",
+    "convex-svelte",
+    "sqlite",
+    "neon",
+    "clerk-next",
+    "clerk-svelte",
+    "better-auth",
+]
+PackageList: TypeAlias = list[str]
+
+
+class ConditionalPackageTypes(TypedDict, total=False):
+    when_frameworks: list[Fw]
+    when_selected: list[Pkg]
+    packages: PackageList
+
+
+class DependenciesTypes(TypedDict):
+    label: str
+    packages: NotRequired[PackageList]
+    dev_packages: NotRequired[PackageList]
+    run_commands: NotRequired[dict[Pm, Command]]
+    conditional_packages: NotRequired[list[ConditionalPackageTypes]]
+    supported_frameworks: list[Fw]
+
+
+PACKAGES: dict[Pkg, DependenciesTypes] = {
     "astro-react": {
         "label": "Astro React Integration",
         "run_commands": {
@@ -73,7 +144,7 @@ DEPENDENCIES = {
     "prettier-eslint": {
         "label": "Prettier + ESLint",
         "dev_packages": ["prettier", "eslint", "eslint-config-prettier"],
-        "conditional_dev_packages": [
+        "conditional_packages": [
             {
                 "when_frameworks": ["next", "tanstack"],
                 "packages": ["prettier-plugin-tailwindcss"],
@@ -93,7 +164,7 @@ DEPENDENCIES = {
     "eslint-config-prettier": {
         "label": "ESLint Config Prettier",
         "dev_packages": ["eslint-config-prettier"],
-        "conditional_dev_packages": [
+        "conditional_packages": [
             {
                 "when_selected": ["tanstack-query-svelte"],
                 "packages": ["@tanstack/eslint-plugin-query"],
@@ -231,11 +302,14 @@ DEPENDENCIES = {
 }
 
 
-def choose_package_manager() -> str:
-    choices = []
+def choose_package_manager() -> Pm:
+    choices: list[questionary.Choice] = []
     for key, config in PACKAGE_MANAGERS.items():
         choices.append(questionary.Choice(title=config["label"], value=key))
-    package_manager = questionary.select("Choose a package manager:", choices).ask()
+    package_manager = cast(
+        Pm | None,
+        questionary.select("Choose a package manager:", choices).ask(),
+    )
 
     if package_manager is None:
         raise typer.Exit()
@@ -243,9 +317,9 @@ def choose_package_manager() -> str:
     return package_manager
 
 
-def choose_name():
+def choose_name() -> str:
     while True:
-        project_name = questionary.text("Project name:").ask()
+        project_name = cast(str | None, questionary.text("Project name:").ask())
 
         if project_name is None:
             raise typer.Exit()
@@ -263,11 +337,14 @@ def choose_name():
         return project_name
 
 
-def choose_framework():
-    choices = []
+def choose_framework() -> Fw:
+    choices: list[questionary.Choice] = []
     for key, config in FRAMEWORKS.items():
         choices.append(questionary.Choice(title=config["label"], value=key))
-    framework = questionary.select("Choose a framework:", choices).ask()
+
+    framework = cast(
+        Fw | None, questionary.select("Choose a framework:", choices).ask()
+    )
 
     if framework is None:
         raise typer.Exit()
@@ -275,12 +352,16 @@ def choose_framework():
     return framework
 
 
-def choose_dependencies(framework: "FrameworkKey") -> list[str]:
-    choices = []
-    for key in get_supported_dependency_keys(framework):
-        config = DEPENDENCIES[key]
-        choices.append(questionary.Choice(title=config["label"], value=key))
-    dependencies = questionary.checkbox("Choose dependencies:", choices).ask()
+def choose_dependencies(framework: Fw) -> list[Pkg]:
+    choices: list[questionary.Choice] = []
+    for key in supported_dependencies(framework):
+        packages = PACKAGES[key]
+        choices.append(questionary.Choice(title=packages["label"], value=key))
+
+    dependencies = cast(
+        list[Pkg] | None,
+        questionary.checkbox("Choose dependencies:", choices).ask(),
+    )
 
     if dependencies is None:
         raise typer.Exit()
@@ -288,20 +369,17 @@ def choose_dependencies(framework: "FrameworkKey") -> list[str]:
     return dependencies
 
 
-FrameworkKey = Literal["next", "astro", "tanstack", "svelte"]
-
-
-def get_supported_dependency_keys(framework: FrameworkKey) -> list[str]:
-    supported_keys = []
-    for key, config in DEPENDENCIES.items():
+def supported_dependencies(framework: Fw) -> list[Pkg]:
+    supported_keys: list[Pkg] = []
+    for package, config in PACKAGES.items():
         supported_frameworks = config.get("supported_frameworks")
-        if supported_frameworks is not None and framework not in supported_frameworks:
+        if framework not in supported_frameworks:
             continue
-        supported_keys.append(key)
+        supported_keys.append(package)
     return supported_keys
 
 
-def create_project_files(project_name: str, framework: FrameworkKey):
+def create_project_files(project_name: str, framework: Fw):
     project_path = Path(project_name)
     project_path.mkdir(parents=True, exist_ok=True)
     create_readme(project_path, project_name, framework)
@@ -310,84 +388,89 @@ def create_project_files(project_name: str, framework: FrameworkKey):
 
 
 def get_framework_create_command(
-    package_manager: str, framework: FrameworkKey, project_name: str
-):
-    config = FRAMEWORKS[framework]
+    package_manager: Pm, framework: Fw, project_name: str
+) -> list[str] | None:
+    frameworks = FRAMEWORKS[framework]
 
-    commands = config.get("create_commands")
-    if commands is not None:
-        create_command = commands.get(package_manager)
-        if create_command is None:
-            return None
-        return create_command + [project_name]
+    if "create_commands" in frameworks:
+        return frameworks["create_commands"][package_manager] + [project_name]
 
-    create_script = config.get("create")
-    if create_script is None:
-        return None
-
-    return PACKAGE_MANAGERS[package_manager]["create"] + create_script + [project_name]
+    return (
+        PACKAGE_MANAGERS[package_manager]["create"]
+        + frameworks["create"]
+        + [project_name]
+    )
 
 
-def create_readme(project_path: Path, project_name: str, framework: str):
+def create_readme(project_path: Path, project_name: str, framework: Fw) -> None:
     file_path = project_path / "README.md"
-    file_path.write_text(
+    _ = file_path.write_text(
         f"# {project_name}\n\nThis is a {FRAMEWORKS[framework]['label']} project."
     )
 
 
 def install_dependencies(
     project_path: Path,
-    package_manager: str,
-    framework: FrameworkKey,
-    dependencies: list[str],
+    package_manager: Pm,
+    framework: Fw,
+    dependencies: list[Pkg],
 ):
     if not dependencies:
         typer.echo("No dependencies selected.\n")
         return
 
-    prisma = "prisma" in dependencies
     selected_dependencies = set(dependencies)
-    packages = []
-    dev_packages = []
-    run_commands = []
+    packages: list[str] = []
+    dev_packages: list[str] = []
+    run_commands: list[list[str]] = []
+
     for dependency in dependencies:
-        if prisma and dependency == "sqlite":
+        if "prisma" in dependencies and dependency == "sqlite":
             typer.echo("Skipping better-sqlite3 because Prisma was selected.")
             continue
-        config = DEPENDENCIES[dependency]
-        packages.extend(config.get("packages", []))
-        dev_packages.extend(config.get("dev_packages", []))
-        for conditional_dev_package in config.get("conditional_dev_packages", []):
-            required_frameworks = conditional_dev_package.get("when_frameworks")
-            required_dependencies = conditional_dev_package.get("when_selected", [])
+        packages_config = PACKAGES[dependency]
+
+        packages.extend(packages_config.get("packages", []))
+        dev_packages.extend(packages_config.get("dev_packages", []))
+        for conditional_package in packages_config.get("conditional_packages", []):
+            required_frameworks = conditional_package.get("when_frameworks")
+            required_dependencies = conditional_package.get("when_selected", [])
             if required_frameworks is not None and framework not in required_frameworks:
                 continue
             if all(
                 required_dependency in selected_dependencies
                 for required_dependency in required_dependencies
             ):
-                dev_packages.extend(conditional_dev_package.get("packages", []))
+                dev_packages.extend(conditional_package.get("packages", []))
 
-        dependency_run_command = config.get("run_commands", {}).get(package_manager)
-        if dependency_run_command:
-            run_commands.append(dependency_run_command)
+        dependency_run_commands = packages_config.get("run_commands", {})
+        dependency_run_commands = cast(
+            Command, dependency_run_commands.get(package_manager)
+        )
+        if dependency_run_commands:
+            run_commands.append(dependency_run_commands)
 
     packages = list(dict.fromkeys(packages))
     dev_packages = list(dict.fromkeys(dev_packages))
 
     if packages:
-        command = PACKAGE_MANAGERS[package_manager]["add"] + packages
+        add_command = PACKAGE_MANAGERS[package_manager]["add"]
+        if isinstance(add_command, str):
+            add_command = [add_command]
+        command = add_command + packages
         run_command(command, cwd=project_path)
 
     if dev_packages:
         dev_flag = "-d" if package_manager == "bun" else "-D"
-        dev_command = (
-            PACKAGE_MANAGERS[package_manager]["add"] + [dev_flag] + dev_packages
-        )
-        run_command(dev_command, cwd=project_path)
 
-    for dependency_run_command in run_commands:
-        run_command(dependency_run_command, cwd=project_path)
+        add_command = PACKAGE_MANAGERS[package_manager]["add"]
+        if isinstance(add_command, str):
+            add_command = [add_command]
+        command = add_command + [dev_flag] + dev_packages
+        run_command(command, cwd=project_path)
+
+    for dependency_run_commands in run_commands:
+        run_command(dependency_run_commands, cwd=project_path)
 
     typer.echo("\nInstalled dependencies.\n")
 
