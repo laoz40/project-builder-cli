@@ -360,10 +360,7 @@ def install_dependencies(
         for conditional_dev_package in config.get("conditional_dev_packages", []):
             required_frameworks = conditional_dev_package.get("when_frameworks")
             required_dependencies = conditional_dev_package.get("when_selected", [])
-            if (
-                required_frameworks is not None
-                and framework not in required_frameworks
-            ):
+            if required_frameworks is not None and framework not in required_frameworks:
                 continue
             if all(
                 required_dependency in selected_dependencies
@@ -444,6 +441,12 @@ def run_command(command: list[str], cwd: Path | None = None):
 @app.command()
 def version():
     typer.echo("0.1.0")
+
+
+@app.callback(invoke_without_command=True)
+def main(ctx: typer.Context):
+    if ctx.invoked_subcommand is None:
+        create()
 
 
 if __name__ == "__main__":
