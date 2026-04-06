@@ -52,13 +52,38 @@ FRAMEWORKS = {
 }
 
 DEPENDENCIES = {
-    # TODO: different prettier plugins for different frameworks and prettier eslint plugin
+    # TODO: astro integrations
     "prettier-eslint": {
         "label": "Prettier + ESLint",
-        "dev_packages": ["prettier", "eslint"],
+        "dev_packages": ["prettier", "eslint", "eslint-config-prettier"],
+        "conditional_dev_packages": [
+            {
+                "when_frameworks": ["next", "tanstack"],
+                "packages": ["prettier-plugin-tailwindcss"],
+            },
+            {
+                "when_frameworks": ["astro"],
+                "when_selected": ["tailwindcss"],
+                "packages": ["prettier-plugin-tailwindcss"],
+            },
+            {
+                "when_selected": ["tanstack-query"],
+                "packages": ["@tanstack/eslint-plugin-query"],
+            },
+        ],
         "supported_frameworks": ["next", "astro", "tanstack"],
     },
-    # prettier-svelte
+    "eslint-config-prettier": {
+        "label": "ESLint Config Prettier",
+        "dev_packages": ["eslint-config-prettier"],
+        "conditional_dev_packages": [
+            {
+                "when_selected": ["tanstack-query-svelte"],
+                "packages": ["@tanstack/eslint-plugin-query"],
+            },
+        ],
+        "supported_frameworks": ["svelte"],
+    },
     "oxfmt-oxlint": {
         "label": "oxfmt + oxlint",
         "dev_packages": ["oxfmt", "oxlint"],
@@ -69,18 +94,37 @@ DEPENDENCIES = {
         "dev_packages": ["tailwindcss"],
         "supported_frameworks": ["astro"],
     },
-    "shadcn": {
-        "label": "shadcn",
-        "dev_packages": ["shadcn"],
-        "supported_frameworks": ["next", "astro", "tanstack"],
+    "prettier-tailwind-sorter": {
+        "label": "Prettier Tailwind Sorter",
+        "dev_packages": ["prettier-plugin-tailwindcss"],
+        "supported_frameworks": ["svelte"],
     },
-    # shadcn-svelte
+    "shadcn": {
+        "label": "shadcn/ui",
+        "dev_packages": ["tailwindcss"],
+        "run_commands": {
+            "npm": ["npx", "shadcn@latest", "init"],
+            "pnpm": ["pnpm", "dlx", "shadcn@latest", "init"],
+            "bun": ["bun", "x", "shadcn@latest", "init"],
+        },
+        "supported_frameworks": ["next", "astro"],
+    },
+    "shadcn-svelte": {
+        "label": "shadcn-svelte",
+        "dev_packages": ["tailwindcss"],
+        "run_commands": {
+            "npm": ["npx", "shadcn-svelte@latest", "init"],
+            "pnpm": ["pnpm", "dlx", "shadcn-svelte@latest", "init"],
+            "bun": ["bun", "x", "shadcn-svelte@latest", "init"],
+        },
+        "supported_frameworks": ["astro", "svelte"],
+    },
+    # lucide icons
     "react-compiler": {
         "label": "React Compiler",
         "dev_packages": ["babel-plugin-react-compiler"],
         "supported_frameworks": [],
     },
-    # if eslint, @tanstack/eslint-plugin-query
     "tanstack-query": {
         "label": "Tanstack Query",
         "packages": ["@tanstack/react-query"],
@@ -110,13 +154,13 @@ DEPENDENCIES = {
         "label": "Prisma",
         "packages": ["@prisma/client"],
         "dev_packages": ["prisma"],
-        "supported_frameworks": ["next", "tanstack", "svelte"],
+        "supported_frameworks": ["next", "svelte"],
     },
     "drizzle": {
         "label": "Drizzle",
         "packages": ["drizzle-orm"],
         "dev_packages": ["drizzle-kit"],
-        "supported_frameworks": ["next", "astro"],
+        "supported_frameworks": ["next"],
     },
     "convex": {
         "label": "Convex",
@@ -271,21 +315,44 @@ def create_readme(project_path: Path, project_name: str, framework: str):
 
 
 def install_dependencies(
-    project_path: Path, package_manager: str, dependencies: list[str]
+    project_path: Path,
+    package_manager: str,
+    framework: FrameworkKey,
+    dependencies: list[str],
 ):
     if not dependencies:
         typer.echo("No dependencies selected.\n")
         return
 
     prisma = "prisma" in dependencies
+    selected_dependencies = set(dependencies)
     packages = []
     dev_packages = []
+    run_commands = []
     for dependency in dependencies:
         if prisma and dependency == "sqlite":
             typer.echo("Skipping better-sqlite3 because Prisma was selected.")
             continue
-        packages.extend(DEPENDENCIES[dependency].get("packages", []))
-        dev_packages.extend(DEPENDENCIES[dependency].get("dev_packages", []))
+        config = DEPENDENCIES[dependency]
+        packages.extend(config.get("packages", []))
+        dev_packages.extend(config.get("dev_packages", []))
+        for conditional_dev_package in config.get("conditional_dev_packages", []):
+            required_frameworks = conditional_dev_package.get("when_frameworks")
+            required_dependencies = conditional_dev_package.get("when_selected", [])
+            if (
+                required_frameworks is not None
+                and framework not in required_frameworks
+            ):
+                continue
+            if all(
+                required_dependency in selected_dependencies
+                for required_dependency in required_dependencies
+            ):
+                dev_packages.extend(conditional_dev_package.get("packages", []))
+
+        dependency_run_command = config.get("run_commands", {}).get(package_manager)
+        if dependency_run_command:
+            run_commands.append(dependency_run_command)
 
     packages = list(dict.fromkeys(packages))
     dev_packages = list(dict.fromkeys(dev_packages))
@@ -300,6 +367,9 @@ def install_dependencies(
             PACKAGE_MANAGERS[package_manager]["add"] + [dev_flag] + dev_packages
         )
         run_command(dev_command, cwd=project_path)
+
+    for dependency_run_command in run_commands:
+        run_command(dependency_run_command, cwd=project_path)
 
     typer.echo("\nInstalled dependencies.\n")
 
@@ -332,7 +402,7 @@ def create():
     create_project_files(project_name, framework)
 
     typer.echo("\nInstalling dependencies...\n")
-    install_dependencies(project_path, package_manager, dependencies)
+    install_dependencies(project_path, package_manager, framework, dependencies)
 
     typer.echo("\nCreating git repository...\n")
     run_command(["git", "init"], cwd=project_path)
