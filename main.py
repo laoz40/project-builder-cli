@@ -31,7 +31,7 @@ FRAMEWORKS = {
     },
     "astro": {
         "label": "Astro",
-        "create": ["astro@latest"],
+        "create": ["astro@latest", "--template", "minimal", "--install", "--git"],
     },
     "tanstack": {
         "label": "TanStack Start",
@@ -49,58 +49,119 @@ FRAMEWORKS = {
             "bun": ["bunx", "sv", "create"],
         },
     },
-    "react-vite": {
-        "label": "React + Vite",
-        "create": ["vite@latest", "--template", "react-ts", "--no-interactive"],
-    },
 }
 
 DEPENDENCIES = {
+    # TODO: different prettier plugins for different frameworks and prettier eslint plugin
     "prettier-eslint": {
         "label": "Prettier + ESLint",
         "dev_packages": ["prettier", "eslint"],
+        "supported_frameworks": ["next", "astro", "tanstack"],
     },
+    # prettier-svelte
     "oxfmt-oxlint": {
         "label": "oxfmt + oxlint",
         "dev_packages": ["oxfmt", "oxlint"],
+        "supported_frameworks": ["next", "astro", "tanstack"],
     },
     "tailwindcss": {
         "label": "TailwindCSS",
         "dev_packages": ["tailwindcss"],
+        "supported_frameworks": ["astro"],
     },
-    "shadcn/ui": {
-        "label": "shadcn/ui",
+    "shadcn": {
+        "label": "shadcn",
         "dev_packages": ["shadcn"],
+        "supported_frameworks": ["next", "astro", "tanstack"],
     },
+    # shadcn-svelte
     "react-compiler": {
         "label": "React Compiler",
         "dev_packages": ["babel-plugin-react-compiler"],
+        "supported_frameworks": [],
     },
-    "tanstack/query": {
+    # if eslint, @tanstack/eslint-plugin-query
+    "tanstack-query": {
         "label": "Tanstack Query",
         "packages": ["@tanstack/react-query"],
+        "supported_frameworks": ["next", "astro"],
     },
-    "tanstack/form": {
+    "tanstack-query-svelte": {
+        "label": "Tanstack Query",
+        "packages": ["@tanstack/svelte-query"],
+        "supported_frameworks": ["svelte"],
+    },
+    "tanstack-form": {
         "label": "Tanstack Form",
         "packages": ["@tanstack/react-form"],
+        "supported_frameworks": ["next", "astro"],
     },
-    "tanstack/router": {
+    "tanstack-router": {
         "label": "Tanstack Router",
         "packages": ["@tanstack/react-router"],
+        "supported_frameworks": ["tanstack"],
     },
     "zod": {
         "label": "zod",
         "packages": ["zod"],
+        "supported_frameworks": ["next", "astro", "tanstack", "svelte"],
     },
     "prisma": {
         "label": "Prisma",
         "packages": ["@prisma/client"],
         "dev_packages": ["prisma"],
+        "supported_frameworks": ["next", "tanstack", "svelte"],
     },
     "drizzle": {
         "label": "Drizzle",
         "packages": ["drizzle-orm"],
         "dev_packages": ["drizzle-kit"],
+        "supported_frameworks": ["next", "astro"],
+    },
+    "convex": {
+        "label": "Convex",
+        "packages": ["convex"],
+        "supported_frameworks": ["next"],
+    },
+    "convex-tanstack": {
+        "label": "Convex",
+        "packages": [
+            "convex",
+            "@convex-dev/react-query",
+            "@tanstack/react-router-with-query",
+            "@tanstack/react-query",
+        ],
+        "supported_frameworks": ["tanstack"],
+    },
+    "convex-svelte": {
+        "label": "Convex",
+        "packages": ["convex", "convex-svelte"],
+        "supported_frameworks": ["svelte"],
+    },
+    "sqlite": {
+        "label": "SQLite",
+        "packages": ["better-sqlite3"],
+        "supported_frameworks": ["next", "tanstack", "svelte"],
+    },
+    "neon": {
+        "label": "Neon",
+        "packages": ["@neondatabase/serverless"],
+        "supported_frameworks": ["next", "tanstack", "svelte"],
+    },
+    "clerk-next": {
+        "label": "Clerk",
+        "packages": ["@clerk/nextjs"],
+        "supported_frameworks": ["next"],
+    },
+    "clerk-svelte": {
+        "label": "Clerk",
+        "packages": ["clerk-svelte"],
+        "supported_frameworks": ["svelte"],
+    },
+    "better-auth": {
+        "label": "Better Auth",
+        "packages": ["better-auth"],
+        "supported_frameworks": ["next", "tanstack", "svelte"],
     },
 }
 
@@ -149,13 +210,10 @@ def choose_framework():
     return framework
 
 
-def choose_dependencies(exclude: set[str] | None = None) -> list[str]:
-    exclude = exclude or set()
-
+def choose_dependencies(framework: "FrameworkKey") -> list[str]:
     choices = []
-    for key, config in DEPENDENCIES.items():
-        if key in exclude:
-            continue
+    for key in get_supported_dependency_keys(framework):
+        config = DEPENDENCIES[key]
         choices.append(questionary.Choice(title=config["label"], value=key))
     dependencies = questionary.checkbox("Choose dependencies:", choices).ask()
 
@@ -165,16 +223,17 @@ def choose_dependencies(exclude: set[str] | None = None) -> list[str]:
     return dependencies
 
 
-FrameworkKey = Literal[
-    "next", "astro", "tanstack", "sveltekit", "svelte-vite", "react-vite"
-]
+FrameworkKey = Literal["next", "astro", "tanstack", "svelte"]
 
 
-def get_excluded_dependencies(framework: FrameworkKey) -> set[str]:
-    if framework == "next":
-        return {"react-compiler", "tailwindcss"}
-
-    return set()
+def get_supported_dependency_keys(framework: FrameworkKey) -> list[str]:
+    supported_keys = []
+    for key, config in DEPENDENCIES.items():
+        supported_frameworks = config.get("supported_frameworks")
+        if supported_frameworks is not None and framework not in supported_frameworks:
+            continue
+        supported_keys.append(key)
+    return supported_keys
 
 
 def create_project_files(project_name: str, framework: FrameworkKey):
@@ -218,11 +277,18 @@ def install_dependencies(
         typer.echo("No dependencies selected.\n")
         return
 
+    prisma = "prisma" in dependencies
     packages = []
     dev_packages = []
     for dependency in dependencies:
+        if prisma and dependency == "sqlite":
+            typer.echo("Skipping better-sqlite3 because Prisma was selected.")
+            continue
         packages.extend(DEPENDENCIES[dependency].get("packages", []))
         dev_packages.extend(DEPENDENCIES[dependency].get("dev_packages", []))
+
+    packages = list(dict.fromkeys(packages))
+    dev_packages = list(dict.fromkeys(dev_packages))
 
     if packages:
         command = PACKAGE_MANAGERS[package_manager]["add"] + packages
@@ -230,7 +296,9 @@ def install_dependencies(
 
     if dev_packages:
         dev_flag = "-d" if package_manager == "bun" else "-D"
-        dev_command = PACKAGE_MANAGERS[package_manager]["add"] + [dev_flag] + dev_packages
+        dev_command = (
+            PACKAGE_MANAGERS[package_manager]["add"] + [dev_flag] + dev_packages
+        )
         run_command(dev_command, cwd=project_path)
 
     typer.echo("\nInstalled dependencies.\n")
@@ -257,8 +325,7 @@ def create():
         typer.echo(f"\nInitialised {FRAMEWORKS[framework]['label']} project.\n")
 
     # Dependencies
-    exclude_dependencies = get_excluded_dependencies(framework)
-    dependencies = choose_dependencies(exclude_dependencies)
+    dependencies = choose_dependencies(framework)
     typer.echo(f"\nSelected: {dependencies}\n")
 
     typer.echo("Creating project files...")
