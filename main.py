@@ -52,7 +52,24 @@ FRAMEWORKS = {
 }
 
 DEPENDENCIES = {
-    # TODO: astro integrations
+    "astro-react": {
+        "label": "Astro React Integration",
+        "run_commands": {
+            "npm": ["npx", "astro", "add", "react"],
+            "pnpm": ["pnpm", "astro", "add", "react"],
+            "bun": ["bun", "astro", "add", "react"],
+        },
+        "supported_frameworks": ["astro"],
+    },
+    "astro-svelte": {
+        "label": "Astro Svelte Integration",
+        "run_commands": {
+            "npm": ["npx", "astro", "add", "svelte"],
+            "pnpm": ["pnpm", "astro", "add", "svelte"],
+            "bun": ["bun", "astro", "add", "svelte"],
+        },
+        "supported_frameworks": ["astro"],
+    },
     "prettier-eslint": {
         "label": "Prettier + ESLint",
         "dev_packages": ["prettier", "eslint", "eslint-config-prettier"],
@@ -87,11 +104,15 @@ DEPENDENCIES = {
     "oxfmt-oxlint": {
         "label": "oxfmt + oxlint",
         "dev_packages": ["oxfmt", "oxlint"],
-        "supported_frameworks": ["next", "astro", "tanstack"],
+        "supported_frameworks": ["next", "tanstack"],
     },
     "tailwindcss": {
         "label": "TailwindCSS",
-        "dev_packages": ["tailwindcss"],
+        "run_commands": {
+            "npm": ["npx", "astro", "add", "tailwind"],
+            "pnpm": ["pnpm", "astro", "add", "tailwind"],
+            "bun": ["bun", "astro", "add", "tailwind"],
+        },
         "supported_frameworks": ["astro"],
     },
     "prettier-tailwind-sorter": {
