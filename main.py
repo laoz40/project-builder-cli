@@ -333,9 +333,7 @@ def choose_name() -> str:
             continue
 
         if Path(project_name).exists():
-            typer.echo(
-                f"UNLUCKY! Directory {project_name} already exists. Be more creative."
-            )
+            typer.echo(f"UNLUCKY! Directory {project_name} already exists. Be more creative.")
             continue
 
         return project_name
@@ -346,9 +344,7 @@ def choose_framework() -> Fw:
     for key, config in FRAMEWORKS.items():
         choices.append(questionary.Choice(title=config["label"], value=key))
 
-    framework = cast(
-        Fw | None, questionary.select("Choose a framework:", choices).ask()
-    )
+    framework = cast(Fw | None, questionary.select("Choose a framework:", choices).ask())
 
     if framework is None:
         raise typer.Exit()
@@ -397,9 +393,7 @@ def create():
         package_manager, framework, project_name
     )
     if framework_create_command:
-        typer.echo(
-            f"\nInitialising {FRAMEWORKS[framework]['label']} create script...\n"
-        )
+        typer.echo(f"\nInitialising {FRAMEWORKS[framework]['label']} create script...\n")
         command = framework_create_command
         run_command(command)
 
@@ -417,9 +411,7 @@ def create():
     typer.echo("\nCreating git repository...\n")
     run_command(["git", "init"], cwd=project_path)
 
-    typer.echo(
-        f"\nCreated project: {project_name} ({FRAMEWORKS[framework]['label']})\nHave fun!\n"
-    )
+    typer.echo(f"\nCreated project: {project_name} ({FRAMEWORKS[framework]['label']})\nHave fun!\n")
 
 
 def get_framework_create_command(
@@ -430,11 +422,7 @@ def get_framework_create_command(
     if "create_commands" in frameworks:
         return frameworks["create_commands"][package_manager] + [project_name]
 
-    return (
-        PACKAGE_MANAGERS[package_manager]["create"]
-        + frameworks["create"]
-        + [project_name]
-    )
+    return PACKAGE_MANAGERS[package_manager]["create"] + frameworks["create"] + [project_name]
 
 
 def install_dependencies(
