@@ -113,7 +113,7 @@ class ConditionalPackageTypes(TypedDict, total=False):
     packages: PackageList
 
 
-class DependenciesTypes(TypedDict):
+class PackageTypes(TypedDict):
     label: str
     packages: NotRequired[PackageList]
     dev_packages: NotRequired[PackageList]
@@ -122,7 +122,7 @@ class DependenciesTypes(TypedDict):
     supported_frameworks: list[Fw]
 
 
-PACKAGES: dict[Pkg, DependenciesTypes] = {
+PACKAGES: dict[Pkg, PackageTypes] = {
     "astro-react": {
         "label": "Astro React Integration",
         "run_commands": {
@@ -301,6 +301,10 @@ PACKAGES: dict[Pkg, DependenciesTypes] = {
     },
 }
 
+SKIP_DEPENDENCIES: dict[tuple[Pkg, Pkg], PackageList] = {
+    ("sqlite", "prisma"): ["better-sqlite3"],
+}
+
 
 def choose_package_manager() -> Pm:
     choices: list[questionary.Choice] = []
@@ -352,8 +356,20 @@ def choose_framework() -> Fw:
     return framework
 
 
+def supported_dependencies(framework: Fw) -> list[Pkg]:
+    supported_dependencies: list[Pkg] = []
+
+    for key, config in PACKAGES.items():
+        supported_frameworks = config.get("supported_frameworks")
+        if framework not in supported_frameworks:
+            continue
+        supported_dependencies.append(key)
+    return supported_dependencies
+
+
 def choose_dependencies(framework: Fw) -> list[Pkg]:
     choices: list[questionary.Choice] = []
+
     for key in supported_dependencies(framework):
         packages = PACKAGES[key]
         choices.append(questionary.Choice(title=packages["label"], value=key))
@@ -369,22 +385,41 @@ def choose_dependencies(framework: Fw) -> list[Pkg]:
     return dependencies
 
 
-def supported_dependencies(framework: Fw) -> list[Pkg]:
-    supported_keys: list[Pkg] = []
-    for package, config in PACKAGES.items():
-        supported_frameworks = config.get("supported_frameworks")
-        if framework not in supported_frameworks:
-            continue
-        supported_keys.append(package)
-    return supported_keys
-
-
-def create_project_files(project_name: str, framework: Fw):
+@app.command()
+def create():
+    package_manager = choose_package_manager()
+    project_name = choose_name()
     project_path = Path(project_name)
-    project_path.mkdir(parents=True, exist_ok=True)
-    create_readme(project_path, project_name, framework)
+    framework = choose_framework()
 
-    typer.echo("Created project files.")
+    # Run framework create command
+    framework_create_command = get_framework_create_command(
+        package_manager, framework, project_name
+    )
+    if framework_create_command:
+        typer.echo(
+            f"\nInitialising {FRAMEWORKS[framework]['label']} create script...\n"
+        )
+        command = framework_create_command
+        run_command(command)
+
+        typer.echo(f"\nInitialised {FRAMEWORKS[framework]['label']} project.\n")
+
+    dependencies = choose_dependencies(framework)
+    typer.echo(f"\nSelected: {dependencies}\n")
+
+    typer.echo("Creating project files...")
+    create_project_files(project_name, framework)
+
+    typer.echo("\nInstalling dependencies...\n")
+    install_dependencies(project_path, package_manager, framework, dependencies)
+
+    typer.echo("\nCreating git repository...\n")
+    run_command(["git", "init"], cwd=project_path)
+
+    typer.echo(
+        f"\nCreated project: {project_name} ({FRAMEWORKS[framework]['label']})\nHave fun!\n"
+    )
 
 
 def get_framework_create_command(
@@ -402,13 +437,6 @@ def get_framework_create_command(
     )
 
 
-def create_readme(project_path: Path, project_name: str, framework: Fw) -> None:
-    file_path = project_path / "README.md"
-    _ = file_path.write_text(
-        f"# {project_name}\n\nThis is a {FRAMEWORKS[framework]['label']} project."
-    )
-
-
 def install_dependencies(
     project_path: Path,
     package_manager: Pm,
@@ -423,18 +451,25 @@ def install_dependencies(
     packages: list[str] = []
     dev_packages: list[str] = []
     run_commands: list[list[str]] = []
+    skipped_dependencies: set[str] = set()
+
+    # Skip packages if both a and b are selected e.g. better-sqlite3 if sqlite and prisma are selected
+    for (a, b), skipped_packages in SKIP_DEPENDENCIES.keys():
+        if a in selected_dependencies and b in selected_dependencies:
+            typer.echo(f"Skipping {skipped_packages} because {a} and {b} are selected.")
+            skipped_dependencies.update(skipped_packages)
 
     for dependency in dependencies:
-        if "prisma" in dependencies and dependency == "sqlite":
-            typer.echo("Skipping better-sqlite3 because Prisma was selected.")
-            continue
         packages_config = PACKAGES[dependency]
 
         packages.extend(packages_config.get("packages", []))
         dev_packages.extend(packages_config.get("dev_packages", []))
+
+        # Add conditional packages to prevent errors installing packages
         for conditional_package in packages_config.get("conditional_packages", []):
             required_frameworks = conditional_package.get("when_frameworks")
             required_dependencies = conditional_package.get("when_selected", [])
+
             if required_frameworks is not None and framework not in required_frameworks:
                 continue
             if all(
@@ -443,20 +478,17 @@ def install_dependencies(
             ):
                 dev_packages.extend(conditional_package.get("packages", []))
 
-        dependency_run_commands = packages_config.get("run_commands", {})
-        dependency_run_commands = cast(
-            Command, dependency_run_commands.get(package_manager)
-        )
-        if dependency_run_commands:
-            run_commands.append(dependency_run_commands)
+        # Get run command for package manager
+        dependency_run_command = packages_config.get("run_commands", {})
+        command = dependency_run_command.get(package_manager)
+        if command is not None:
+            run_commands.append(command)
 
     packages = list(dict.fromkeys(packages))
     dev_packages = list(dict.fromkeys(dev_packages))
 
     if packages:
         add_command = PACKAGE_MANAGERS[package_manager]["add"]
-        if isinstance(add_command, str):
-            add_command = [add_command]
         command = add_command + packages
         run_command(command, cwd=project_path)
 
@@ -464,52 +496,27 @@ def install_dependencies(
         dev_flag = "-d" if package_manager == "bun" else "-D"
 
         add_command = PACKAGE_MANAGERS[package_manager]["add"]
-        if isinstance(add_command, str):
-            add_command = [add_command]
         command = add_command + [dev_flag] + dev_packages
         run_command(command, cwd=project_path)
 
-    for dependency_run_commands in run_commands:
-        run_command(dependency_run_commands, cwd=project_path)
+    for dependency_run_command in run_commands:
+        run_command(dependency_run_command, cwd=project_path)
 
     typer.echo("\nInstalled dependencies.\n")
 
 
-@app.command()
-def create():
-    package_manager = choose_package_manager()
-    project_name = choose_name()
+def create_project_files(project_name: str, framework: Fw):
     project_path = Path(project_name)
+    project_path.mkdir(parents=True, exist_ok=True)
+    create_readme(project_path, project_name, framework)
 
-    # Framework
-    framework = choose_framework()
-    framework_create_command = get_framework_create_command(
-        package_manager, framework, project_name
-    )
-    if framework_create_command:
-        typer.echo(
-            f"\nInitialising {FRAMEWORKS[framework]['label']} create script...\n"
-        )
-        command = framework_create_command
-        run_command(command)
+    typer.echo("Created project files.")
 
-        typer.echo(f"\nInitialised {FRAMEWORKS[framework]['label']} project.\n")
 
-    # Dependencies
-    dependencies = choose_dependencies(framework)
-    typer.echo(f"\nSelected: {dependencies}\n")
-
-    typer.echo("Creating project files...")
-    create_project_files(project_name, framework)
-
-    typer.echo("\nInstalling dependencies...\n")
-    install_dependencies(project_path, package_manager, framework, dependencies)
-
-    typer.echo("\nCreating git repository...\n")
-    run_command(["git", "init"], cwd=project_path)
-
-    typer.echo(
-        f"\nCreated project: {project_name} ({FRAMEWORKS[framework]['label']})\nHave fun!\n"
+def create_readme(project_path: Path, project_name: str, framework: Fw) -> None:
+    file_path = project_path / "README.md"
+    _ = file_path.write_text(
+        f"# {project_name}\n\nThis is a {FRAMEWORKS[framework]['label']} project."
     )
 
 
